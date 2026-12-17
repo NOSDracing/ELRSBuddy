@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#05070b">
+  <meta name="description" content="Flash ExpressLRS receivers (ESP and STM32) through your flight controller's serial passthrough, right in the browser.">
+  <title>ELRSBuddy</title>
+  <link rel="manifest" href="src/manifest.webmanifest">
+  <link rel="icon" href="src/icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="src/icons/icon-192.png">
+  <link rel="stylesheet" href="src/css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="ELRSBuddy home">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M6 4h6v3H9v18h3v3H6zM26 4h-6v3h3v18h-3v3h6z" fill="currentColor"/>
+        <circle cx="16" cy="20" r="2.2" fill="currentColor"/>
+        <path d="M12.2 16.4a5.4 5.4 0 0 1 7.6 0M10 13.9a8.6 8.6 0 0 1 12 0" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="square"/>
+      </svg>
+      <span class="brand-word"><span class="accent">ELRS</span>BUDDY</span>
+    </a>
+    <button id="installBtn" class="btn btn-ghost small" hidden>Install</button>
+  </header>
+
+  <main>
+    <section class="hero">
+      <p class="eyebrow">Receiver tooling</p>
+      <h1>Flash ELRS through the FC.</h1>
+      <p class="lede">Update ExpressLRS receivers, ESP and STM32, over your flight controller's serial passthrough. ArduPilot first, Betaflight in beta.</p>
+      <div id="compatBanner" class="banner" hidden></div>
+      <div id="journalBanner" class="banner warn" hidden></div>
+    </section>
+
+    <!-- Connections -->
+    <section class="connect-grid">
+      <article class="card" id="fcCard">
+        <div class="card-head">
+          <span class="dot" id="fcDot"></span>
+          <h2>FC</h2>
+          <span class="card-sub">Flight controller over USB</span>
+        </div>
+        <dl class="kv" id="fcInfo"><div><dt>Status</dt><dd>Not connected</dd></div></dl>
+        <div class="row">
+          <button class="btn" id="connectBtn">Connect FC</button>
+          <button class="btn btn-ghost" id="rescanBtn" hidden>Rescan</button>
+          <button class="btn btn-ghost" id="disconnectBtn" hidden>Disconnect</button>
+        </div>
+      </article>
+
+      <article class="card" id="rxCard">
+        <div class="card-head">
+          <span class="dot" id="rxDot"></span>
+          <h2>RX</h2>
+          <span class="card-sub">ELRS receiver behind the FC</span>
+        </div>
+        <dl class="kv" id="rxInfo"><div><dt>Status</dt><dd>Connect the FC to find the receiver port</dd></div></dl>
+      </article>
+    </section>
+
+    <!-- Tabs -->
+    <nav class="tabs" role="tablist">
+      <button class="tab active" role="tab" data-tab="flash" aria-selected="true">Flash</button>
+      <button class="tab" role="tab" data-tab="restore" aria-selected="false">Restore<span class="tab-dot" id="restoreDot" hidden></span></button>
+      <button class="tab" role="tab" data-tab="help" aria-selected="false">Help</button>
+    </nav>
+
+    <!-- FLASH -->
+    <section class="panel" id="tab-flash">
+      <div class="field">
+        <label class="label" for="rxPort">Receiver port</label>
+        <select id="rxPort" class="select" disabled><option>Connect the FC first</option></select>
+        <p class="hint" id="rxPortHint">The port set to RC input (ArduPilot SERIALn_PROTOCOL 23, Betaflight Serial RX) is picked automatically.</p>
+      </div>
+
+      <div class="field">
+        <label class="label">Receiver firmware</label>
+        <div class="row">
+          <label class="btn btn-ghost file-btn">
+            Choose file
+            <input type="file" id="fileInput" accept=".bin,.gz,application/octet-stream" hidden>
+          </label>
+          <span class="hint" id="fileHint">ELRS .bin from the Configurator or Web Flasher (ESP32 / ESP32-C3 / ESP8285 / STM32)</span>
+        </div>
+      </div>
+
+      <div id="fileCard" class="filecard" hidden></div>
+
+      <div class="field" id="apOptions">
+        <label class="label">ArduPilot passthrough</label>
+        <div class="opts">
+          <label class="label-inline" for="releaseMode">Free the receiver port by switching it to</label>
+          <select id="releaseMode" class="select">
+            <option value="mavlink">MAVLink2 + reboot (recommended)</option>
+            <option value="none">None + reboot</option>
+            <option value="skip">Keep RC input, no reboot (faster, less reliable)</option>
+          </select>
+          <div class="row tight inline-num">
+            <label class="label-inline" for="passTimeout">Passthrough timeout</label>
+            <input id="passTimeout" class="input mono num" type="number" min="10" max="120" step="1" value="20" inputmode="numeric">
+            <span class="hint">seconds (SERIAL_PASSTIMO)</span>
+          </div>
+        </div>
+        <p class="hint">Every value is saved before it is changed and put back at the end, even after an error. If something interrupts the session, the Restore tab finishes the job.</p>
+      </div>
+
+      <div class="field">
+        <label class="label">Steps</label>
+        <ol class="steps" id="steps"></ol>
+      </div>
+
+      <button class="btn btn-solid wide" id="flashBtn" disabled>Flash receiver</button>
+    </section>
+
+    <!-- RESTORE -->
+    <section class="panel" id="tab-restore" hidden>
+      <article class="subcard">
+        <h3>Saved session</h3>
+        <div id="journalView"><p>No unfinished session. Nothing needs restoring.</p></div>
+        <div class="row wrap">
+          <button class="btn" id="restoreBtn" disabled>Restore on connected FC</button>
+          <button class="btn btn-ghost" id="journalDownload" disabled>Download</button>
+          <label class="btn btn-ghost file-btn">Load file<input type="file" id="journalLoad" accept=".json,application/json" hidden></label>
+          <button class="btn btn-ghost" id="journalDiscard" disabled>Discard</button>
+        </div>
+      </article>
+
+      <article class="subcard">
+        <h3>Stuck in passthrough</h3>
+        <p>ArduPilot ends passthrough by itself once no USB data has arrived for SERIAL_PASSTIMO seconds, and also on reboot. Betaflight stays in passthrough until it is power-cycled. Wait out the timeout or replug the FC, connect again, then restore.</p>
+      </article>
+
+      <article class="subcard">
+        <h3>Reboot FC</h3>
+        <p>Send a MAVLink reboot to a connected ArduPilot FC.</p>
+        <button class="btn" id="rebootBtn" disabled>Reboot FC</button>
+      </article>
+    </section>
+
+    <!-- HELP -->
+    <section class="panel" id="tab-help" hidden>
+      <details class="howto" open>
+        <summary>How it works (ArduPilot)</summary>
+        <ol class="plain">
+          <li>Reads the SERIALn port set to RC input (protocol 23) and the passthrough parameters.</li>
+          <li>Saves their current values in this browser.</li>
+          <li>Switches that port to MAVLink2 (or None) so RC input lets go of it, sets SERIAL_PASS1 = 0 (USB) and SERIAL_PASSTIMO, and reboots the FC.</li>
+          <li>Sets SERIAL_PASS2 = n. A second later the FC relays USB ↔ SERIALn at 420000 baud.</li>
+          <li>Sends ExpressLRS's reboot-to-bootloader command to the receiver, then flashes it: esptool for ESP receivers, XMODEM for STM32 receivers.</li>
+          <li>Goes quiet until the passthrough timeout ends it, then writes the saved values back, checks them and reboots the FC.</li>
+        </ol>
+      </details>
+      <details class="howto">
+        <summary>Which file?</summary>
+        <p>Build or download the receiver firmware with the ExpressLRS Configurator or Web Flasher and pick its <span class="mono">firmware.bin</span>. ESP32/ESP32-C3/S3 app images are written at 0x10000, ESP8285 images at 0x0. STM32 receivers need an app-only .bin for the ELRS bootloader. The chip is checked before anything is written.</p>
+      </details>
+      <details class="howto">
+        <summary>Wiring and receiver</summary>
+        <p>The receiver must be wired full-duplex (FC TX → RX, FC RX → TX), not inverted, and already running ExpressLRS so it understands the reboot command. A receiver in download mode (boot button held at power-up) also works for ESP.</p>
+      </details>
+      <details class="howto">
+        <summary>Android</summary>
+        <p>Use Chrome with a USB-C OTG cable. Accept the USB prompt once. When the FC reboots the app reconnects by itself; if Android asks again, allow it.</p>
+      </details>
+      <details class="howto">
+        <summary>Betaflight (beta)</summary>
+        <p>Uses the CLI <span class="mono">serialpassthrough</span> command on the Serial RX port. Nothing is changed or saved on the FC. Unplug the FC when done to leave passthrough.</p>
+      </details>
+    </section>
+
+    <!-- Progress -->
+    <section class="progress-wrap" id="progressWrap" hidden>
+      <div class="progress-top"><span id="progressLabel">Working…</span><span id="progressPct">0%</span></div>
+      <div class="progress"><div class="bar" id="progressBar"></div></div>
+    </section>
+
+    <!-- Log -->
+    <section class="log-wrap">
+      <div class="log-head">
+        <span class="label">Log</span>
+        <div class="row tight">
+          <label class="check small"><input type="checkbox" id="verboseToggle" checked><span>Verbose</span></label>
+          <button class="btn btn-ghost small" id="logCopy">Copy</button>
+          <button class="btn btn-ghost small" id="logSave">Save</button>
+          <button class="btn btn-ghost small" id="logClear">Clear</button>
+        </div>
+      </div>
+      <pre class="log" id="log" aria-live="polite"></pre>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span>ELRSBuddy <span id="appVersion"></span></span>
+    <span class="muted">Runs locally in your browser. Nothing is uploaded.</span>
+  </footer>
+
+  <!-- Modal -->
+  <div class="modal" id="modal" hidden>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <button class="modal-x" id="modalX" aria-label="Close">
+        <svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19" stroke="currentColor" stroke-width="3"/></svg>
+      </button>
+      <h3 id="modalTitle"></h3>
+      <div id="modalBody"></div>
+      <div class="row end">
+        <button class="btn btn-ghost" id="modalCancel">Cancel</button>
+        <button class="btn btn-solid" id="modalOk">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="src/js/app.js"></script>
+</body>
+</html>
